@@ -22,7 +22,7 @@ struct RootView: View {
                     PhoneMock(items: store.items) { editing = $0 }
                     Text("Свои иконки на экран «Домой». Нажатие открывает настоящее приложение.")
                         .foregroundStyle(bone)
-                    Text("iOS не меняет чужую иконку внутри системы. ОБЛИК ставит новый значок рядом. Оригинал убираешь с экрана — приложение остаётся.")
+                    Text("Сборка 2. Если ссылка программы не открывается, ОБЛИК ищет другую или ставит команду.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     HStack(spacing: 10) {
@@ -330,6 +330,9 @@ private struct EditorSheet: View {
     @Bindable var store: IconStore
     var onClose: () -> Void
     @State private var photoItem: PhotosPickerItem?
+    @State private var hint: String?
+    @State private var busy = false
+    @State private var confirmShortcut = false
 
     private var item: IconItem? { store.items.first { $0.id == id } }
 
@@ -358,7 +361,20 @@ private struct EditorSheet: View {
                         TextField("Ссылка", text: binding(\.url))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        Text("Если приложение не открылось — поправь ссылку и поставь профиль ещё раз.")
+                        Button(busy ? "Пробую…" : "Проверить ссылку") {
+                            guard let current = store.items.first(where: { $0.id == id }) else { return }
+                            Task { await check(current.url) }
+                        }
+                        .disabled(busy)
+                        if item.catalogId == "sber" {
+                            Button("Найти Сбер") {
+                                Task { await huntSber() }
+                            }
+                            .disabled(busy)
+                        }
+                        Button("Через команду") { confirmShortcut = true }
+                            .disabled(busy)
+                        Text(hint ?? "Ссылка открывает программу напрямую. Если ссылки нет, «Через команду» открывает установленное приложение. Сверху на секунду будет плашка «Команда».")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -433,11 +449,52 @@ private struct EditorSheet: View {
                         }
                     }
                 }
+                .alert("Команда", isPresented: $confirmShortcut) {
+                    Button("Открыть Команды") { bindShortcut() }
+                    Button("Отмена", role: .cancel) {}
+                } message: {
+                    Text("Имя «\(IconKit.shortcutName(for: item.label))» скопируется. В Командах вставь его в название, добавь действие «Открыть приложение» и выбери свою программу. Потом вернись и поставь профиль.")
+                }
             } else {
                 Text("Иконка уже убрана")
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func check(_ url: String) async {
+        busy = true
+        hint = "Открываю…"
+        let ok = await IconKit.probe(url)
+        hint = ok
+            ? "Ссылка открылась. Нажми «Профиль» и поставь его заново."
+            : "Эта ссылка ничего не открыла."
+        busy = false
+    }
+
+    private func huntSber() async {
+        busy = true
+        hint = "Пробую ссылки Сбера…"
+        for scheme in IconKit.sberSchemes {
+            if await IconKit.probe(scheme) {
+                store.update(id) { $0.url = scheme }
+                hint = "Нашёл. Поставь профиль заново, значок откроет Сбер."
+                busy = false
+                return
+            }
+        }
+        hint = "Ссылки Сбера нет. Жми «Через команду» и выбери программу в списке."
+        busy = false
+    }
+
+    private func bindShortcut() {
+        guard let current = store.items.first(where: { $0.id == id }) else { return }
+        let name = IconKit.shortcutName(for: current.label)
+        store.update(id) { $0.url = IconKit.shortcutURL(named: name) }
+        UIPasteboard.general.string = name
+        hint = "Имя «\(name)» скопировано. Создай команду с этим именем."
+        guard let url = URL(string: "shortcuts://create-shortcut") else { return }
+        UIApplication.shared.open(url)
     }
 
     private func binding(_ keyPath: WritableKeyPath<IconItem, String>) -> Binding<String> {
@@ -490,6 +547,11 @@ private struct InstallSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Профиль ставит значки на экран «Домой». Внутри нет VPN и сертификатов.")
                         .foregroundStyle(.secondary)
+                    if store.items.contains(where: { $0.url.hasPrefix("shortcuts://") }) {
+                        Text("Если ссылка начинается с shortcuts://, сначала создай команду с тем же именем. Значок откроет её, она откроет программу.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     TextField("Название набора", text: $store.packName)
                         .textFieldStyle(.roundedBorder)
                     Text("То же имя заменяет прошлые значки. Другое имя оставляет старый набор, пока не удалишь его профиль.")

@@ -17,6 +17,41 @@ enum IconKit {
         return true
     }
 
+    static let sberSchemes = [
+        "ios-app-smartonline://",
+        "sbolonline://",
+        "sberpay://",
+        "sbolpay://",
+        "sberbankidexternallogin://",
+        "sbolidexternallogin://",
+        "sberid://",
+        "sberbankonline://",
+    ]
+
+    static func shortcutName(for label: String) -> String {
+        let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = clean.isEmpty ? "App" : String(clean.prefix(12))
+        return "ОБЛИК \(base)"
+    }
+
+    static func shortcutURL(named name: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=")
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name
+        return "shortcuts://run-shortcut?name=\(encoded)"
+    }
+
+    @MainActor
+    static func probe(_ text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard allowed(trimmed), let url = URL(string: trimmed) else { return false }
+        return await withCheckedContinuation { continuation in
+            UIApplication.shared.open(url, options: [:]) { ok in
+                continuation.resume(returning: ok)
+            }
+        }
+    }
+
     static func image(for item: IconItem, side: CGFloat = 180) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
