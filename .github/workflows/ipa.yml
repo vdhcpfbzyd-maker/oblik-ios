@@ -1,0 +1,52 @@
+name: IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: xcodebuild -version
+
+      - name: App icon
+        run: python3 ios/make_icon.py ios/Oblik/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+
+      - name: Build unsigned iOS app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/Oblik.xcodeproj \
+            -scheme Oblik \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            build
+          APP=$(find "$RUNNER_TEMP/dd" -type d -name 'Oblik.app' | head -1)
+          test -n "$APP"
+          rm -rf "$RUNNER_TEMP/Payload"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          codesign --force --sign - --timestamp=none "$RUNNER_TEMP/Payload/Oblik.app"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/Payload" "$GITHUB_WORKSPACE/Oblik.ipa"
+          ls -lh "$GITHUB_WORKSPACE/Oblik.ipa"
+          unzip -l "$GITHUB_WORKSPACE/Oblik.ipa" | head
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Oblik-ipa
+          path: Oblik.ipa
+          if-no-files-found: error
